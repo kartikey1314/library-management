@@ -1,36 +1,39 @@
-#### Stage 1: Build the application
-FROM eclipse-temurin:17-jdk-alpine as build
+############################################
+# Stage 1: Build the application
+############################################
+FROM eclipse-temurin:17-jdk-alpine AS build
 
-# Set the current working directory inside the image
+# Install Maven (avoid mvnw issues)
+RUN apk add --no-cache maven
+
+# Set working directory
 WORKDIR /app
 
-# Copy maven executable to the image
-COPY mvnw .
-COPY .mvn .mvn
-
-# Copy the pom.xml file
+# Copy only pom.xml first (for caching)
 COPY pom.xml .
 
-# Build all the dependencies in preparation to go offline. 
-# This is a separate step so the dependencies will be cached unless 
-# the pom.xml file has changed.
-RUN ./mvnw dependency:go-offline -B
+# Download dependencies
+RUN mvn dependency:go-offline -B
 
-# Copy the project source
+# Copy source code
 COPY src src
 
-# Package the application
-RUN ./mvnw package -DskipTests
-RUN mkdir -p target/dependency && (cd target/dependency; jar -xf ../*.jar)
+# Package the application (skip tests for faster build)
+RUN mvn package -DskipTests
 
-#### Stage 2: A minimal docker image with command to run the app 
+############################################
+# Stage 2: Runtime image
+############################################
 FROM eclipse-temurin:17-jdk-alpine
 
-ARG DEPENDENCY=/app/target/dependency
+# Create app directory
+WORKDIR /app
 
-# Copy project dependencies from the build stage
-COPY --from=build ${DEPENDENCY}/BOOT-INF/lib /app/lib
-COPY --from=build ${DEPENDENCY}/META-INF /app/META-INF
-COPY --from=build ${DEPENDENCY}/BOOT-INF/classes /app
+# Copy the built JAR
+COPY --from=build /app/target/*.jar app.jar
 
-ENTRYPOINT ["java","-cp","app:app/lib/*","com.library.library.LibraryApplication"]
+# Expose backend port
+EXPOSE 8080
+
+# Run Spring Boot application
+ENTRYPOINT ["java", "-jar", "app.jar"]
